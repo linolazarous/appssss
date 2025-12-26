@@ -46,6 +46,11 @@ const Footer = () => {
                   Contact
                 </Link>
               </li>
+              <li>
+                <Link to="/admin/login" className="text-gray-500 hover:text-amber-500 transition-colors text-sm">
+                  Admin Login
+                </Link>
+              </li>
             </ul>
           </div>
 
