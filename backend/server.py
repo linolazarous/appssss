@@ -175,44 +175,39 @@ async def require_auth(request: Request, authorization: Optional[str] = Header(N
 
 # ==================== AUTH ROUTES ====================
 
-@api_router.post("/auth/session")
-async def create_session(request: Request):
-    """Exchange session_id for session_token and user data"""
-    data = await request.json()
-    session_id = data.get('session_id')
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+# Admin credentials (in production, these should be hashed in database)
+ADMIN_USERNAME = "HeavenlyNature"
+ADMIN_PASSWORD = "26@HNM"
+
+@api_router.post("/auth/login")
+async def admin_login(login_data: LoginRequest, response: Response):
+    """Admin login with username and password"""
+    if login_data.username != ADMIN_USERNAME or login_data.password != ADMIN_PASSWORD:
+        raise HTTPException(status_code=401, detail="Invalid username or password")
     
-    if not session_id:
-        raise HTTPException(status_code=400, detail="session_id required")
-    
-    # Get session data from Emergent Auth
-    async with aiohttp.ClientSession() as session:
-        headers = {'X-Session-ID': session_id}
-        async with session.get(
-            'https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data',
-            headers=headers
-        ) as resp:
-            if resp.status != 200:
-                raise HTTPException(status_code=401, detail="Invalid session_id")
-            auth_data = await resp.json()
-    
-    # Check if user exists
-    user_doc = await db.admin_users.find_one({"email": auth_data['email']}, {"_id": 0})
+    # Check if admin user exists in database
+    user_doc = await db.admin_users.find_one({"username": ADMIN_USERNAME}, {"_id": 0})
     
     if not user_doc:
-        # Create new user
+        # Create admin user on first login
         new_user = AdminUser(
-            email=auth_data['email'],
-            name=auth_data['name'],
-            picture=auth_data.get('picture'),
-            google_id=auth_data.get('id')
+            email="admin@heavenlynature.org",
+            name="Heavenly Nature Admin",
+            picture=None,
+            google_id=None
         )
         user_dict = new_user.model_dump()
+        user_dict['username'] = ADMIN_USERNAME
         user_dict['created_at'] = user_dict['created_at'].isoformat()
         await db.admin_users.insert_one(user_dict)
-        user_doc = new_user.model_dump()
+        user_doc = user_dict
     
-    # Create session
-    session_token = auth_data['session_token']
+    # Create session token
+    session_token = str(uuid.uuid4())
     expires_at = datetime.now(timezone.utc) + timedelta(days=7)
     
     new_session = UserSession(
@@ -225,16 +220,25 @@ async def create_session(request: Request):
     session_dict['created_at'] = session_dict['created_at'].isoformat()
     await db.user_sessions.insert_one(session_dict)
     
+    # Set httpOnly cookie
+    response.set_cookie(
+        key="session_token",
+        value=session_token,
+        httponly=True,
+        secure=True,
+        samesite="none",
+        max_age=7 * 24 * 60 * 60,  # 7 days
+        path="/"
+    )
+    
     # Return user data
-    response_data = {
+    return {
         "user_id": user_doc['user_id'],
-        "email": user_doc['email'],
-        "name": user_doc['name'],
-        "picture": user_doc.get('picture'),
+        "email": user_doc.get('email', 'admin@heavenlynature.org'),
+        "name": user_doc.get('name', 'Heavenly Nature Admin'),
+        "username": ADMIN_USERNAME,
         "session_token": session_token
     }
-    
-    return response_data
 
 @api_router.get("/auth/me")
 async def get_me(request: Request, authorization: Optional[str] = Header(None)):
